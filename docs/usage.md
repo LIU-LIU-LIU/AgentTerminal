@@ -18,6 +18,8 @@ runtime 监听 `127.0.0.1`，首次启动生成随机端口和 token，保存于
 | `AGENT_TERMINAL_BASH` | 显式指定 Git for Windows 的 `bin/bash.exe`；不应使用 PATH 上可能指向 WSL 的 bash |
 | `CODEX_HOME` | Codex 用户目录，默认 `~/.codex` |
 | `CLAUDE_CONFIG_DIR` | Claude 配置目录，默认 `~/.claude`；该变量设置时 MCP 文件为该目录下 `.claude.json`，未设置时为 `~/.claude.json` |
+| `GEMINI_CLI_HOME` | Gemini CLI 根目录（其下为 `.gemini`），默认用户主目录 |
+| `VSCODE_USER_DIR` | VS Code 用户配置目录，默认按平台为 `…/Code/User` |
 
 例如隔离运行（第二个终端也设置相同值）：
 
@@ -89,7 +91,25 @@ pnpm cli write TASK_ID "hello`n"
 
 Hooks 不转发原生命令去 runtime，也不获取其逐字节 PTY 输出。runtime 不可用或输入无效时采用 fail-open：允许执行，尽力写入 `unobserved.jsonl` 并输出 stderr；strict 并非安全沙箱或不可绕过的系统策略。配置状态只表示配置存在，不证明 Agent 已加载或 hooks 生效；重启 Agent 后用真实调用核对。
 
-安装器管理 Codex `config.toml` 中的 `mcp_servers.agentterminal`、`hooks.json`、`AGENTS.md` 托管区块与 `skills/agentterminal/SKILL.md`；Claude 对应 `.claude.json` 中 MCP、`settings.json` hooks、`CLAUDE.md` 托管区块与同名 Skill。它保留无关配置。preview API 支持 `?agent=codex&mode=strict`，UI 按所选模式预览与提交安装。
+### 支持的 Agent 与写入位置
+
+安装器由一张按 Agent 划分的配置表驱动（`packages/installer/src/index.ts` 的 `SPECS`），新增 Agent 只需补一项。所有写入均先备份、只改托管条目，卸载时精确还原，保留无关配置。
+
+| Agent | MCP | Hooks | 说明文件 | Skill |
+|---|---|---|---|---|
+| Codex | `~/.codex/config.toml` 的 `[mcp_servers.agentterminal]` | `hooks.json`（PreToolUse / PostToolUse） | `AGENTS.md` 托管区块 | `skills/agentterminal/SKILL.md` |
+| Claude Code | `~/.claude.json` 的 `mcpServers` | `settings.json`（PreToolUse / PostToolUse） | `CLAUDE.md` 托管区块 | 同名 Skill |
+| Gemini CLI | `~/.gemini/settings.json` 的 `mcpServers` | 同一文件的 `hooks.BeforeTool / AfterTool` | `GEMINI.md` 托管区块 | 同名 Skill |
+| Antigravity（IDE） | `~/.gemini/antigravity/mcp_config.json` 的 `mcpServers`（本机该文件是指向 `config/mcp_config.json` 的软链，写入会跟随软链，不会把链接替换成普通文件） | 不支持，自动退化为 prefer | `~/.gemini/GEMINI.md` 托管区块（与 Gemini CLI 共用） | 不支持 |
+| VS Code（Copilot Chat） | 用户目录 `mcp.json` 的 `servers`（`type: stdio`） | 不支持，audit / strict 自动退化为 prefer | `prompts/agentterminal.instructions.md`（整份由本工具拥有，`applyTo: "**"`） | 不支持，改用指令文件 |
+
+VS Code 用户目录：Windows `%APPDATA%\Code\User`，macOS `~/Library/Application Support/Code/User`，Linux `~/.config/Code/User`。环境变量覆盖：`GEMINI_CLI_HOME`（其下的 `.gemini`）、`VSCODE_USER_DIR`。Gemini 的 hook 超时单位为毫秒（3000）；其 strict 拒绝使用顶层 `{"decision":"deny","reason":…}`，并把 `run_shell_command` 视为原生 Shell 工具。Gemini hook 在 Windows 同 Codex 使用 PowerShell 调用前缀 `& `（未在真实 Gemini CLI 上验证；作者本机只安装了 Antigravity IDE，没有独立的 `gemini` 命令，Gemini CLI 的适配以隔离沙箱测试为准）。Antigravity 与 Gemini CLI 共用 `~/.gemini` 根目录与 `GEMINI.md`，但 MCP 文件不同，两者可分别接入、分别卸载。Antigravity 的 MCP 接入在沙箱中验证了配置写入与还原，是否被 IDE 加载需重启 Antigravity 后确认。
+
+preview API 支持 `?agent=codex|claude|gemini|vscode&mode=strict`。
+
+### 配置中心的接入界面
+
+“Agent 接入”合并为一个区域，顺序即流程：先选一次接入方式（优先使用 / 审计增强 / 严格接入），再对每张 Agent 卡片点“一键接入”。卡片显示 MCP、Hooks、Skill（或指令文件）状态；已接入且方式与当前所选不同时，显示“待应用新方式”和“应用「…」”按钮；“查看改动”预览将写入的文件（敏感值已脱敏，Esc 可关闭）。Skill 开关内嵌于卡片，不再单独成栏。监控页的 Agent 过滤项根据已出现任务的 Agent 动态生成。
 
 Windows 实测 Codex hook 通过 PowerShell 调用，需要 `& "绝对路径/node.exe" "绝对路径/cli.js" …`；Claude hook 通过 Bash 调用，使用 `"绝对路径/node.exe" "绝对路径/cli.js" …`。不能将同一条命令字符串不加区分地用于两者。以最终安装器生成结果和真实调用为准。
 

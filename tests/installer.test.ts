@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, symlinkSync, lstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
 import * as TOML from '@iarna/toml';
@@ -8,13 +8,13 @@ import { getConfiguration, previewIntegration, installIntegration, uninstallInte
 
 function sandbox(t: any) {
   const root = mkdtempSync(join(tmpdir(), 'agentterminal-installer-'));
-  for (const [key, dir] of Object.entries({ AGENT_TERMINAL_HOME: 'data', CODEX_HOME: 'codex', CLAUDE_CONFIG_DIR: 'claude' })) {
+  for (const [key, dir] of Object.entries({ AGENT_TERMINAL_HOME: 'data', CODEX_HOME: 'codex', CLAUDE_CONFIG_DIR: 'claude', GEMINI_CLI_HOME: 'gemini-root', VSCODE_USER_DIR: 'vscode' })) {
     const previous = process.env[key];
     process.env[key] = join(root, dir);
     mkdirSync(process.env[key]!, { recursive: true });
     t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
   }
-  return { root, codex: process.env.CODEX_HOME!, claude: process.env.CLAUDE_CONFIG_DIR!, data: process.env.AGENT_TERMINAL_HOME! };
+  return { root, codex: process.env.CODEX_HOME!, claude: process.env.CLAUDE_CONFIG_DIR!, data: process.env.AGENT_TERMINAL_HOME!, gemini: join(process.env.GEMINI_CLI_HOME!, '.gemini'), vscode: process.env.VSCODE_USER_DIR! };
 }
 
 test('Codex preview is read-only and redacted; install/uninstall preserve unrelated external edits', t => {
@@ -84,6 +84,88 @@ test('Windows Codex hooks invoke quoted Node with PowerShell call operator; Clau
       assert(command.includes(`--mode strict --agent ${agent}`));
     }
   }
+});
+
+test('Gemini CLI: MCP and hooks share settings.json; strict hooks use BeforeTool/AfterTool; uninstall preserves other settings', t => {
+  const s = sandbox(t), path = join(s.gemini, 'settings.json');
+  mkdirSync(s.gemini, { recursive: true });
+  const original = { theme: 'Dark', apiKey: 'gem-private', mcpServers: { other: { command: 'other' } }, hooks: { BeforeTool: [{ matcher: 'x', hooks: [{ type: 'command', command: 'external' }] }] } };
+  writeFileSync(path, JSON.stringify(original));
+  writeFileSync(join(s.gemini, 'GEMINI.md'), '# my notes\n');
+  assert(!JSON.stringify(previewIntegration('gemini', 'strict')).includes('gem-private'));
+  const config = installIntegration('gemini', 'strict');
+  assert.deepEqual([config.agents.gemini.installed, config.agents.gemini.mcp, config.agents.gemini.hook, config.agents.gemini.skill, config.agents.gemini.guide], [true, true, true, true, true]);
+  const doc = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(doc.mcpServers.agentterminal.args.at(-1), 'gemini');
+  assert(doc.mcpServers.other && doc.theme === 'Dark');
+  assert.equal(doc.hooks.BeforeTool.length, 2);
+  assert.equal(doc.hooks.AfterTool.length, 1);
+  assert(!doc.hooks.PreToolUse);
+  assert(doc.hooks.BeforeTool[1].hooks[0].command.includes('--mode strict --agent gemini'));
+  assert.match(readFileSync(join(s.gemini, 'GEMINI.md'), 'utf8'), /^# my notes\n[\s\S]*agentterminal:start/);
+  uninstallIntegration('gemini');
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), original);
+  assert.equal(readFileSync(join(s.gemini, 'GEMINI.md'), 'utf8'), '# my notes\n');
+  assert.equal(getConfiguration().agents.gemini.installed, false);
+});
+
+test('VS Code: user mcp.json (servers/stdio) and an owned instructions file; no hooks or skill; exact restore', t => {
+  const s = sandbox(t), path = join(s.vscode, 'mcp.json');
+  const original = '{\n  // jsonc comments are not supported here, so keep it plain\n}';
+  writeFileSync(path, JSON.stringify({ servers: { other: { type: 'http', url: 'https://example.com' } }, inputs: [] }));
+  const before = readFileSync(path, 'utf8');
+  const config = installIntegration('vscode', 'strict');
+  const vs = config.agents.vscode;
+  assert.deepEqual([vs.installed, vs.mcp, vs.hook, vs.skill, vs.guide, vs.supports], [true, true, false, false, true, { hooks: false, skill: false }]);
+  const doc = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(doc.servers.agentterminal.type, 'stdio');
+  assert(isAbsolute(doc.servers.agentterminal.command));
+  assert(doc.servers.other && Array.isArray(doc.inputs));
+  const instructionFile = join(s.vscode, 'prompts', 'agentterminal.instructions.md');
+  assert.match(readFileSync(instructionFile, 'utf8'), /applyTo: "\*\*"[\s\S]*AgentTerminal MCP/);
+  assert(!existsSync(join(s.vscode, 'settings.json')));
+  assert.throws(() => toggleSkill('vscode', true), /does not support skills/);
+  uninstallIntegration('vscode');
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), JSON.parse(before));
+  assert(!existsSync(instructionFile));
+  void original;
+});
+
+test('Antigravity: empty symlinked mcp_config.json is updated through the link; no hooks; exact restore', t => {
+  const s = sandbox(t);
+  const target = join(s.gemini, 'config', 'mcp_config.json'), link = join(s.gemini, 'antigravity', 'mcp_config.json');
+  mkdirSync(join(s.gemini, 'config'), { recursive: true }); mkdirSync(join(s.gemini, 'antigravity'), { recursive: true });
+  writeFileSync(target, '');
+  let linked = true;
+  try { symlinkSync(target, link); } catch { linked = false; writeFileSync(link, ''); }
+  const config = installIntegration('antigravity', 'strict');
+  const a = config.agents.antigravity;
+  assert.deepEqual([a.installed, a.mcp, a.hook, a.skill, a.guide, a.supports], [true, true, false, false, true, { hooks: false, skill: false }]);
+  if (linked) { assert(lstatSync(link).isSymbolicLink()); assert.equal(JSON.parse(readFileSync(target, 'utf8')).mcpServers.agentterminal.args.at(-1), 'antigravity'); }
+  assert.equal(JSON.parse(readFileSync(link, 'utf8')).mcpServers.agentterminal.args.at(-1), 'antigravity');
+  assert(!existsSync(join(s.gemini, 'settings.json')));
+  uninstallIntegration('antigravity');
+  assert.equal(readFileSync(target, 'utf8'), '');
+  if (linked) assert(lstatSync(link).isSymbolicLink());
+});
+
+test('VS Code with no existing mcp.json is created and removed again', t => {
+  const s = sandbox(t);
+  installIntegration('vscode', 'prefer');
+  assert(existsSync(join(s.vscode, 'mcp.json')));
+  uninstallIntegration('vscode');
+  assert(!existsSync(join(s.vscode, 'mcp.json')));
+});
+
+test('all four agents install side by side and report independent state', t => {
+  sandbox(t);
+  for (const agent of ['codex', 'claude', 'gemini', 'antigravity', 'vscode'] as const) installIntegration(agent, 'audit');
+  const agents = getConfiguration().agents;
+  assert.deepEqual(Object.keys(agents), ['codex', 'claude', 'gemini', 'antigravity', 'vscode']);
+  assert(Object.values(agents).every(a => a.installed && a.mcp));
+  uninstallIntegration('gemini');
+  assert.equal(getConfiguration().agents.codex.installed, true);
+  assert.equal(getConfiguration().agents.gemini.installed, false);
 });
 
 test('exact restoration, edited managed entries, and owned skills', t => {

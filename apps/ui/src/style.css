@@ -162,7 +162,11 @@ input::placeholder{color:var(--text-3)}
 .chip[data-state=running] b{color:var(--good)}
 
 /* ---- Config ---------------------------------------------------------------------------------- */
-.agent-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.agent-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.integration-bits small{color:var(--text-3);font-size:11px}
+.bit-toggle{display:flex;align-items:center;gap:5px;padding:0;border:0;background:none;color:var(--text-3);font:inherit;cursor:pointer}
+.bit-toggle.on{color:var(--text)}.bit-toggle.on svg{color:var(--good)}.bit-toggle:disabled{cursor:default;opacity:.6}
+.integration-bits{flex-wrap:wrap}
 .agent-card{padding:14px}
 .agent-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .agent-head>div>span{font-size:12px;color:var(--text-3)}

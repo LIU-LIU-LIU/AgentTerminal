@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Check, Copy, Download, Search, Square, SquareTerminal, X } from 'lucide-react';
-import { Api, active, type Stats, type Task } from './api';
+import { AGENTS, Api, active, type Stats, type Task } from './api';
 import type { Action } from './App';
 import { Terminal } from './Terminal';
 import { agentName, formatAgo, formatDuration, shellName, startedAt, stateOf, statusName, taskDuration, useNow } from './labels';
@@ -80,7 +80,7 @@ export function Monitor({ api, tasks, stats, busy, action, report, selected, onS
     <div className="monitor-layout">
       <section className="task-panel">
         <div className="search"><Search size={14}/><input aria-label="搜索任务" placeholder="搜索命令、目录或 ID" value={query} onChange={e => setQuery(e.target.value)}/>{query && <button aria-label="清空搜索" onClick={() => setQuery('')}><X size={12}/></button>}</div>
-        <div className="filters">{[['all', '全部'], ['running', '运行中'], ['failed', '失败'], ['codex', 'Codex'], ['claude', 'Claude']].map(([value, name]) => <button key={value} className={filter === value ? 'chosen' : ''} onClick={() => setFilter(value)}>{name}<small>{tasks.filter(matches(value)).length}</small></button>)}</div>
+        <div className="filters">{[['all', '全部'], ['running', '运行中'], ['failed', '失败'], ...AGENTS.filter(id => tasks.some(t => t.agent === id)).map(id => [id, agentName(id)])].map(([value, name]) => <button key={value} className={filter === value ? 'chosen' : ''} onClick={() => setFilter(value)}>{name}<small>{tasks.filter(matches(value)).length}</small></button>)}</div>
         <div className="task-list" ref={list}>{filtered.length ? filtered.map(t => <TaskRow key={t.id} task={t} current={task?.id === t.id} now={now} onSelect={() => onSelect(t.id)}/>) : <div className="empty"><p>没有匹配的执行记录</p><small>Agent 执行命令后，任务会自动显示在这里。</small></div>}</div>
       </section>
       <section className="terminal-panel" data-state={task ? stateOf(task) : 'idle'} style={lookVars(look) as CSSProperties}>{task ? <>

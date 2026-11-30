@@ -1,9 +1,10 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 
-export type Agent = 'codex' | 'claude';
+export const AGENTS = ['codex', 'claude', 'gemini', 'antigravity', 'vscode'] as const;
+export type Agent = typeof AGENTS[number];
 export type Mode = 'prefer' | 'audit' | 'strict';
 export interface Connection { endpoint: string; token: string }
-export interface AgentConfig { installed: boolean; home: string; mcp: unknown; hook: unknown; skill: unknown }
+export interface AgentConfig { installed: boolean; home: string; label?: string; vendor?: string; mcp: unknown; hook: unknown; skill: unknown; guide?: boolean; detected?: boolean; supports?: { hooks: boolean; skill: boolean } }
 export type Shell = 'gitbash' | 'pwsh' | 'cmd';
 export interface ShellConfig { default_shell: Shell; paths: Partial<Record<Shell, string>>; detected: Record<Shell, { available: boolean; path?: string; error?: string }> }
 export interface Config { agents: Record<Agent, AgentConfig>; shell: ShellConfig; mode: Mode }

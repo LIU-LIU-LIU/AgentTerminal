@@ -36,8 +36,14 @@ test('records authenticated events before strict local decisions; MCP and post h
   }
   for (const tool_name of ['mcp__agentterminal__run', 'mcp__other__exec_command', 'Read', 'shell_command']) assert.deepEqual(await handleHook({ tool_name, hook_event_name: 'PreToolUse' }, { agent: 'claude', mode: 'strict' }), {});
   assert.deepEqual(await handleHook({ tool_name: 'Bash', hook_event_name: 'PostToolUse' }, { agent: 'claude', mode: 'strict' }), {});
+  const gemini = await handleHook({ tool_name: 'run_shell_command', hook_event_name: 'BeforeTool' }, { agent: 'gemini', mode: 'strict' });
+  assert.equal(gemini.decision, 'deny');
+  assert.match(gemini.reason!, /ToolSearch.*agentterminal/);
+  assert.deepEqual(await handleHook({ tool_name: 'read_file', hook_event_name: 'BeforeTool' }, { agent: 'gemini', mode: 'strict' }), {});
+  assert.deepEqual(await handleHook({ tool_name: 'run_shell_command', hook_event_name: 'AfterTool' }, { agent: 'gemini', mode: 'strict' }), {});
+  assert.deepEqual(parseArguments(['--mode', 'strict', '--agent', 'gemini']), { mode: 'strict', agent: 'gemini' });
   assert.deepEqual(await handleHook({ tool_name: 'Bash', hook_event_name: 'PreToolUse' }, { agent: 'codex', mode: 'audit' }), {});
-  assert.equal(received.length, 14);
+  assert.equal(received.length, 17);
   assert.equal(received[0].agent, 'codex');
 });
 

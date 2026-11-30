@@ -119,7 +119,7 @@ export function App() {
       </nav>
       <div className="runtime">
         <span className={`status-dot ${online ? 'live' : ''}`}/>
-        <div><strong>{online ? 'Runtime 已连接' : stopped ? 'Runtime 已停止' : '等待 Runtime'}</strong><small>{online ? '本地服务 · v0.1' : '检查连接与令牌'}</small></div>
+        <div><strong>{online ? 'Runtime 已连接' : stopped ? 'Runtime 已停止' : '等待 Runtime'}</strong><small>{online ? `本地服务 · v${__APP_VERSION__}` : '检查连接与令牌'}</small></div>
         <button className="icon-button" title="重启服务" aria-label="重启服务" disabled={locked || !api} onClick={() => void control('restart')}><RotateCw size={14} className={lifecycle === 'restart' ? 'spin' : ''}/></button>
         <button className="icon-button danger" title="完全退出" aria-label="完全退出" disabled={locked} onClick={() => void control('stop')}><Power size={14}/></button>
       </div>

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { Engine } from './engine.js';
 import { dataHome } from './client.js';
-import { getConfiguration, previewIntegration, installIntegration, uninstallIntegration, toggleSkill } from '../../installer/src/index.js';
+import { AGENTS, type Agent, getConfiguration, previewIntegration, installIntegration, uninstallIntegration, toggleSkill } from '../../installer/src/index.js';
 import { shellConfiguration, saveShellSettings } from './settings.js';
 
 const manifest = [new URL('../../../package.json', import.meta.url), new URL('../../../../package.json', import.meta.url)].find(url => existsSync(url));
@@ -94,10 +94,10 @@ export async function startRuntime(home = dataHome(), options: { port?: number; 
       if (route === '/api/hooks' && method === 'GET') return send(engine.db.prepare('SELECT id,created_at,event FROM hooks ORDER BY id DESC LIMIT 200').all().map((row:any)=>({...row,event:JSON.parse(row.event)})));
       if (route === '/api/config' && method === 'GET') return send({...getConfiguration(),shell:shellConfiguration(home)});
       if (route === '/api/config/shell' && method === 'POST') return send(saveShellSettings(home,await body(request)));
-      if (route === '/api/config/preview' && method === 'GET') return send(previewIntegration(url.searchParams.get('agent') as 'codex'|'claude', url.searchParams.get('mode') as 'prefer'|'audit'|'strict' || 'audit'));
+      if (route === '/api/config/preview' && method === 'GET') return send(previewIntegration(url.searchParams.get('agent') as Agent,url.searchParams.get('mode') as 'prefer'|'audit'|'strict' || 'audit'));
       if (route === '/api/config/integration' && method === 'POST') {
         const payload = await body(request);
-        if (!['codex','claude'].includes(payload.agent) || !['install','uninstall'].includes(payload.action)) throw new Error('Invalid integration');
+        if (!(AGENTS as readonly string[]).includes(payload.agent) || !['install','uninstall'].includes(payload.action)) throw new Error('Invalid integration');
         return send(payload.action === 'install' ? installIntegration(payload.agent, payload.mode || 'audit') : uninstallIntegration(payload.agent));
       }
       if (route === '/api/config/skill' && method === 'POST') { const payload = await body(request); return send(toggleSkill(payload.agent, payload.enabled)); }

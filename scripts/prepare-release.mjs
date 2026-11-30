@@ -9,8 +9,9 @@ export function nextVersion(current, tags) {
   const source = parse(current);
   if (!source) throw new Error('Automatic releases require a stable major.minor.patch version');
   const latest = tags.map(parse).filter(Boolean).sort(compare).at(-1);
+  // A manually raised version in package.json wins; otherwise every release adds 0.1 (minor + 1, patch reset).
   if (!latest || compare(source, latest) > 0) return source.join('.');
-  return [latest[0], latest[1], latest[2] + 1].join('.');
+  return [latest[0], latest[1] + 1, 0].join('.');
 }
 
 export function stampVersion(root, version) {

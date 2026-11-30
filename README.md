@@ -104,9 +104,9 @@ pnpm --dir apps/ui test
 
 工作目录概览：`apps/ui/` 为主界面与悬浮窗，`packages/runtime/` 负责终端运行与历史，`packages/` 下其余目录负责 Agent 接入；`tests/` 为测试，`scripts/` 为打包与发布脚本，`docs/` 为文档，`research/` 为调研复现脚本。命令默认在 Agent 当前工作目录执行，也可显式指定目录。
 
-每次 push / PR 会自动构建前后端，并在 Windows、Linux、macOS 上运行测试。推送 `main` 后还会自动生成下一补丁版本（如 `0.1.1 → 0.1.2`），测试并编译 Windows 桌面端，生成包含 Node.js 的完整便携 ZIP 和 SHA-256 校验文件，上传到 GitHub Release。标题自动使用 `AgentTerminal v版本号`，更新说明由 GitHub 根据合并的 PR、贡献者和提交比较自动生成。三平台测试不代表已提供三平台桌面包。
+每次 push / PR 会自动构建前后端，并在 Windows、Linux、macOS 上运行测试。推送 `main` 后还会自动生成下一版本，每次发布 +0.1（次版本号加一、补丁号归零，如 `0.1.2 → 0.2.0 → 0.3.0`），测试并编译 Windows 桌面端，生成包含 Node.js 的完整便携 ZIP 和 SHA-256 校验文件，上传到 GitHub Release。标题自动使用 `AgentTerminal v版本号`，更新说明由 GitHub 根据合并的 PR、贡献者和提交比较自动生成。三平台测试不代表已提供三平台桌面包。
 
-自动发布会同步各版本文件及 Rust 锁文件，构建成功后以机器人提交版本、创建标签，再发布；失败不推送版本提交。第一次发布采用当前尚未打标签的版本，以后按已有稳定标签递增补丁号；可在 Actions 手动重跑。也支持预先执行 `node scripts/prepare-release.mjs 0.2.0` 指定较大的版本，或手动推送版本一致的 `v*` 标签；预发布标签（如 `v0.2.0-beta.1`）会标记为预发布。其他分支不会自动发布。工作流需要仓库允许 `GITHUB_TOKEN` 写入内容；受保护的 `main` 若禁止机器人推送，需调整规则或采用手动标签发布。机器人通过内置令牌推送不会再次触发工作流，避免版本循环；自动说明仍需人工核实功能变化。
+自动发布会同步各版本文件及 Rust 锁文件，构建成功后以机器人提交版本、创建标签，再发布；失败不推送版本提交。第一次发布采用当前尚未打标签的版本，以后按已有最高稳定标签递增次版本号（+0.1）；界面左下角的版本号在构建时取自 `apps/ui/package.json`；可在 Actions 手动重跑。也支持预先执行 `node scripts/prepare-release.mjs 0.2.0` 指定较大的版本，或手动推送版本一致的 `v*` 标签；预发布标签（如 `v0.2.0-beta.1`）会标记为预发布。其他分支不会自动发布。工作流需要仓库允许 `GITHUB_TOKEN` 写入内容；受保护的 `main` 若禁止机器人推送，需调整规则或采用手动标签发布。机器人通过内置令牌推送不会再次触发工作流，避免版本循环；自动说明仍需人工核实功能变化。
 
 欢迎一起开发！大家都在用 AI 编程，无论你是手写代码还是借助 AI，都欢迎通过 [Issue](https://github.com/LIU-LIU-LIU/AgentTerminal/issues) 交流想法、反馈问题，或提交 [Pull Request](https://github.com/LIU-LIU-LIU/AgentTerminal/pulls)。请说明改动目的、复现或验证方式，一起把终端管理做好。
 

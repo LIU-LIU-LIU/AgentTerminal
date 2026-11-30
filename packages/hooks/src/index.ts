@@ -3,9 +3,12 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { redact } from '../../runtime/src/redact.js';
 
-export type HookOptions = { agent: 'codex' | 'claude'; mode: 'prefer' | 'audit' | 'strict'; home?: string };
+const AGENTS = ['codex', 'claude', 'gemini', 'antigravity', 'vscode'] as const;
+export type HookOptions = { agent: typeof AGENTS[number]; mode: 'prefer' | 'audit' | 'strict'; home?: string };
 export type HookEvent = Record<string, unknown>;
-export type HookResult = { hookSpecificOutput?: { hookEventName: 'PreToolUse'; permissionDecision: 'deny'; permissionDecisionReason: string } };
+export type HookResult = { decision?: 'deny'; reason?: string; hookSpecificOutput?: { hookEventName: 'PreToolUse'; permissionDecision: 'deny'; permissionDecisionReason: string } };
+const NATIVE_SHELL_TOOLS = ['Bash', 'PowerShell', 'powershell', 'pwsh', 'CMD', 'cmd', 'shell', 'exec_command', 'run_shell_command'];
+const DENY_REASON = 'Use AgentTerminal MCP tools to execute shell commands. If tools are deferred, use ToolSearch to discover agentterminal run/start/read/status, then retry through MCP. Native file tools such as Read/Grep/Edit remain available.';
 
 function sanitize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sanitize);
@@ -42,8 +45,11 @@ export async function handleHook(event: HookEvent, options: HookOptions): Promis
     return {};
   }
   const tool = event.tool_name;
-  if (options.mode === 'strict' && event.hook_event_name === 'PreToolUse' && typeof tool === 'string' && ['Bash', 'PowerShell', 'powershell', 'pwsh', 'CMD', 'cmd', 'shell', 'exec_command'].includes(tool)) {
-    return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Use AgentTerminal MCP tools to execute shell commands. If tools are deferred, use ToolSearch to discover agentterminal run/start/read/status, then retry through MCP. Native file tools such as Read/Grep/Edit remain available.' } };
+  const before = event.hook_event_name === 'PreToolUse' || event.hook_event_name === 'BeforeTool';
+  if (options.mode === 'strict' && before && typeof tool === 'string' && NATIVE_SHELL_TOOLS.includes(tool)) {
+    // Gemini CLI reads top-level decision/reason; Claude/Codex read hookSpecificOutput. Emit what the caller understands.
+    if (event.hook_event_name === 'BeforeTool') return { decision: 'deny', reason: DENY_REASON };
+    return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: DENY_REASON } };
   }
   return {};
 }
@@ -54,7 +60,7 @@ export function parseArguments(args: string[]): HookOptions {
   let home: string | undefined;
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i], value = args[i + 1];
-    if (flag === '--agent' && (value === 'codex' || value === 'claude')) agent = value;
+    if (flag === '--agent' && (AGENTS as readonly string[]).includes(value!)) agent = value as HookOptions['agent'];
     else if (flag === '--mode' && (value === 'prefer' || value === 'audit' || value === 'strict')) mode = value;
     else if (flag === '--home' && value) home = resolve(value);
     else throw new Error('Invalid hook arguments');

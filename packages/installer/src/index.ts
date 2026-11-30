@@ -1,13 +1,15 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, unlinkSync, renameSync, appendFileSync, chmodSync } from 'node:fs';
+import { existsSync, realpathSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, unlinkSync, renameSync, appendFileSync, chmodSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import * as TOML from '@iarna/toml';
 
-export type Agent = 'codex' | 'claude';
+export const AGENTS = ['codex', 'claude', 'gemini', 'antigravity', 'vscode'] as const;
+export type Agent = typeof AGENTS[number];
 export type Mode = 'prefer' | 'audit' | 'strict';
 type Json = Record<string, any>;
+export type AgentState = { installed: boolean; home: string; label: string; vendor: string; mcp: boolean; hook: boolean; skill: boolean; guide: boolean; supports: { hooks: boolean; skill: boolean }; detected: boolean };
 type Change = { path: string; before: string | null; after: string | null };
 type Managed = { path: string; kind: 'json' | 'array' | 'text' | 'file'; key?: string[]; before: any; after: any };
 type State = { mode?: Mode; agents: Partial<Record<Agent, { mode: Mode; entries: Managed[]; snapshots?: Change[] }>> };
@@ -18,24 +20,81 @@ const instructions = `${start}\nUse AgentTerminal MCP tools for shell commands, 
 const skill = '---\nname: agentterminal\ndescription: Execute and observe shell commands through AgentTerminal MCP.\n---\n\n' + instructions + '\n';
 
 function agentName(agent: Agent): void {
-  if (agent !== 'codex' && agent !== 'claude') throw new Error('Unsupported agent');
+  if (!(AGENTS as readonly string[]).includes(agent)) throw new Error('Unsupported agent');
 }
 function modeName(mode: Mode): void {
   if (!['prefer', 'audit', 'strict'].includes(mode)) throw new Error('Unsupported integration mode');
 }
 function storage(): string { return resolve(process.env.AGENT_TERMINAL_HOME || join(homedir(), '.agentterminal')); }
-function home(agent: Agent): string {
-  agentName(agent);
-  return resolve(agent === 'codex' ? process.env.CODEX_HOME || join(homedir(), '.codex') : process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'));
+
+function vscodeUserDir(): string {
+  if (process.env.VSCODE_USER_DIR) return resolve(process.env.VSCODE_USER_DIR);
+  if (process.platform === 'win32') return join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Code', 'User');
+  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'Code', 'User');
+  return join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'Code', 'User');
 }
-function mcpPath(agent: Agent): string {
-  return agent === 'codex' ? join(home(agent), 'config.toml') : process.env.CLAUDE_CONFIG_DIR ? join(home(agent), '.claude.json') : join(homedir(), '.claude.json');
-}
+
+/**
+ * Everything that differs between agents lives here; plan() and getConfiguration() are generic.
+ * `hooks` is absent when the agent has no tool-call hook mechanism (the mode then degrades to `prefer`).
+ */
+type Spec = {
+  label: string; vendor: string;
+  home: () => string;
+  mcp: { file: () => string; toml?: boolean; key: string[]; extra?: Json };
+  hooks?: { file: () => string; events: [string, string]; timeout: number; powershellCall: boolean };
+  guide: { file: () => string; whole?: string };
+  skill?: () => string;
+};
+const SPECS: Record<Agent, Spec> = {
+  codex: {
+    label: 'Codex', vendor: 'OpenAI',
+    home: () => resolve(process.env.CODEX_HOME || join(homedir(), '.codex')),
+    mcp: { file: () => join(SPECS.codex.home(), 'config.toml'), toml: true, key: ['mcp_servers', 'agentterminal'] },
+    hooks: { file: () => join(SPECS.codex.home(), 'hooks.json'), events: ['PreToolUse', 'PostToolUse'], timeout: 3, powershellCall: true },
+    guide: { file: () => join(SPECS.codex.home(), 'AGENTS.md') },
+    skill: () => join(SPECS.codex.home(), 'skills', 'agentterminal', 'SKILL.md'),
+  },
+  claude: {
+    label: 'Claude Code', vendor: 'Anthropic',
+    home: () => resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')),
+    mcp: { file: () => process.env.CLAUDE_CONFIG_DIR ? join(SPECS.claude.home(), '.claude.json') : join(homedir(), '.claude.json'), key: ['mcpServers', 'agentterminal'] },
+    hooks: { file: () => join(SPECS.claude.home(), 'settings.json'), events: ['PreToolUse', 'PostToolUse'], timeout: 3, powershellCall: false },
+    guide: { file: () => join(SPECS.claude.home(), 'CLAUDE.md') },
+    skill: () => join(SPECS.claude.home(), 'skills', 'agentterminal', 'SKILL.md'),
+  },
+  gemini: {
+    label: 'Gemini CLI', vendor: 'Google',
+    // GEMINI_CLI_HOME is the parent of `.gemini`, matching the CLI's own convention.
+    home: () => resolve(process.env.GEMINI_CLI_HOME ? join(process.env.GEMINI_CLI_HOME, '.gemini') : join(homedir(), '.gemini')),
+    mcp: { file: () => join(SPECS.gemini.home(), 'settings.json'), key: ['mcpServers', 'agentterminal'] },
+    hooks: { file: () => join(SPECS.gemini.home(), 'settings.json'), events: ['BeforeTool', 'AfterTool'], timeout: 3000, powershellCall: true },
+    guide: { file: () => join(SPECS.gemini.home(), 'GEMINI.md') },
+    skill: () => join(SPECS.gemini.home(), 'skills', 'agentterminal', 'SKILL.md'),
+  },
+  antigravity: {
+    // Google's Antigravity IDE shares the ~/.gemini root with Gemini CLI but keeps its own MCP file.
+    // It has no tool-call hooks, so only MCP + the global GEMINI.md rules are managed.
+    label: 'Antigravity', vendor: 'Google · IDE',
+    home: () => SPECS.gemini.home(),
+    mcp: { file: () => join(SPECS.antigravity.home(), 'antigravity', 'mcp_config.json'), key: ['mcpServers', 'agentterminal'] },
+    guide: { file: () => join(SPECS.antigravity.home(), 'GEMINI.md') },
+  },
+  vscode: {
+    label: 'VS Code', vendor: 'Microsoft · Copilot Chat',
+    home: vscodeUserDir,
+    mcp: { file: () => join(vscodeUserDir(), 'mcp.json'), key: ['servers', 'agentterminal'], extra: { type: 'stdio' } },
+    guide: { file: () => join(vscodeUserDir(), 'prompts', 'agentterminal.instructions.md'), whole: `---\ndescription: Run shell commands through AgentTerminal\napplyTo: "**"\n---\n\n${instructions}\n` },
+  },
+};
+function home(agent: Agent): string { agentName(agent); return SPECS[agent].home(); }
+function mcpPath(agent: Agent): string { agentName(agent); return SPECS[agent].mcp.file(); }
+function skillFile(agent: Agent): string | undefined { agentName(agent); return SPECS[agent].skill?.(); }
 function read(path: string): string | null {
   try { return readFileSync(path, 'utf8'); } catch (error: any) { if (error.code === 'ENOENT') return null; throw error; }
 }
 function json(text: string | null): Json {
-  if (text === null) return {};
+  if (text === null || !text.trim()) return {};
   try {
     const doc = JSON.parse(text);
     if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new Error();
@@ -49,7 +108,12 @@ function toml(text: string): Json {
 function format(value: unknown): string { return JSON.stringify(value, null, 2) + '\n'; }
 function equal(a: any, b: any): boolean { return JSON.stringify(a) === JSON.stringify(b); }
 function state(): State { return { agents: {}, ...json(read(join(storage(), 'installer.json'))) }; }
-function write(path: string, content: string | null): void {
+/** Follow a symlink so atomic replace updates its target instead of swapping the link for a plain file. */
+function real(path: string): string {
+  try { return realpathSync(path); } catch { return path; }
+}
+function write(link: string, content: string | null): void {
+  const path = real(link);
   if (read(path) === content) return;
   if (existsSync(path)) {
     const dir = join(storage(), 'backups');
@@ -171,9 +235,10 @@ function plan(agent: Agent, mode: Mode, uninstall = false): { files: Change[]; n
     const node = process.execPath;
     const mcp = fileURLToPath(new URL('../../mcp/src/index.js', import.meta.url));
     const hooks = fileURLToPath(new URL('../../hooks/src/cli.js', import.meta.url));
-    const server = { command: node, args: [mcp, '--agent', agent], env: { AGENT_TERMINAL_HOME: storage() } };
+    const spec = SPECS[agent];
+    const server = { ...spec.mcp.extra, command: node, args: [mcp, '--agent', agent], env: { AGENT_TERMINAL_HOME: storage() } };
     const path = mcpPath(agent);
-    if (agent === 'codex') {
+    if (spec.mcp.toml) {
       const content = get(path) || '';
       const parsed = toml(content);
       if (parsed.mcp_servers?.agentterminal && !tableRange(content)) throw new Error('AgentTerminal MCP must use a TOML table before it can be managed');
@@ -181,34 +246,44 @@ function plan(agent: Agent, mode: Mode, uninstall = false): { files: Change[]; n
       add({ path, kind: 'text', key: ['toml'], before: textPart(content, ['toml']), after });
       set(path, replacePart(content, ['toml'], after));
     } else {
-      const doc = json(get(path)), key = ['mcpServers', 'agentterminal'];
+      const doc = json(get(path)), key = spec.mcp.key;
       add({ path, kind: 'json', key, before: at(doc, key), after: server });
       put(doc, key, server); set(path, format(doc));
     }
-    if (mode !== 'prefer') {
-      const path = join(home(agent), agent === 'codex' ? 'hooks.json' : 'settings.json');
+    if (mode !== 'prefer' && spec.hooks) {
+      const path = spec.hooks.file();
       const doc = json(get(path));
-      for (const event of ['PreToolUse', 'PostToolUse']) {
+      for (const event of spec.hooks.events) {
         const key = ['hooks', event];
         const current = at(doc, key);
         if (current !== undefined && !Array.isArray(current)) throw new Error('Hook configuration must be an array');
         const quote = (arg: string) => '"' + (process.platform === 'win32' ? arg.replace(/"/g, '\\"') : arg.replace(/(["$`\\])/g, '\\$1')) + '"';
-        const command = (process.platform === 'win32' && agent === 'codex' ? '& ' : '') + [quote(node), quote(hooks), '--mode', mode, '--agent', agent, '--home', quote(storage())].join(' ');
-        const group = { matcher: '.*', hooks: [{ type: 'command', command, timeout: 3 }] };
+        const command = (process.platform === 'win32' && spec.hooks.powershellCall ? '& ' : '') + [quote(node), quote(hooks), '--mode', mode, '--agent', agent, '--home', quote(storage())].join(' ');
+        const group = { matcher: '.*', hooks: [{ type: 'command', command, timeout: spec.hooks.timeout }] };
         add({ path, kind: 'array', key, before: current === undefined ? undefined : [], after: group });
         put(doc, key, [...(current || []), group]);
       }
       set(path, format(doc));
     }
-    const guide = join(home(agent), agent === 'codex' ? 'AGENTS.md' : 'CLAUDE.md');
-    const content = get(guide) || '';
-    add({ path: guide, kind: 'text', before: textPart(content), after: instructions });
-    set(guide, replacePart(content, undefined, instructions));
-    const skillPath = join(home(agent), 'skills', 'agentterminal', 'SKILL.md');
-    const existing = get(skillPath);
-    if (existing === null || existing === skill) {
-      add({ path: skillPath, kind: 'file', before: existing, after: skill });
-      set(skillPath, skill);
+    const guide = spec.guide.file();
+    if (spec.guide.whole) {
+      const existing = get(guide);
+      if (existing === null || existing === spec.guide.whole) {
+        add({ path: guide, kind: 'file', before: existing, after: spec.guide.whole });
+        set(guide, spec.guide.whole);
+      }
+    } else {
+      const content = get(guide) || '';
+      add({ path: guide, kind: 'text', before: textPart(content), after: instructions });
+      set(guide, replacePart(content, undefined, instructions));
+    }
+    const skillPath = skillFile(agent);
+    if (skillPath) {
+      const existing = get(skillPath);
+      if (existing === null || existing === skill) {
+        add({ path: skillPath, kind: 'file', before: existing, after: skill });
+        set(skillPath, skill);
+      }
     }
     next.agents[agent] = { mode, entries, snapshots: [...files.values()].map(file => ({ ...file, before: originals.has(file.path) ? originals.get(file.path)! : file.before })) };
     next.mode = mode;
@@ -236,7 +311,8 @@ export function uninstallIntegration(agent: Agent) {
 export function toggleSkill(agent: Agent, enabled: boolean) {
   agentName(agent);
   if (typeof enabled !== 'boolean') throw new Error('Skill enabled must be a boolean');
-  const path = join(home(agent), 'skills', 'agentterminal', 'SKILL.md');
+  const path = skillFile(agent);
+  if (!path) throw new Error('This agent does not support skills');
   const before = read(path);
   if (enabled && before !== null && before !== skill) throw new Error('An unmanaged AgentTerminal skill already exists');
   if (enabled) write(path, skill);
@@ -245,14 +321,20 @@ export function toggleSkill(agent: Agent, enabled: boolean) {
 }
 export function getConfiguration() {
   const saved = state();
-  const agents = Object.fromEntries((['codex', 'claude'] as Agent[]).map(agent => {
-    const path = mcpPath(agent);
-    const doc = agent === 'codex' ? toml(read(path) || '') : json(read(path));
-    const hookDoc = json(read(join(home(agent), agent === 'codex' ? 'hooks.json' : 'settings.json')));
-    const mcp = Boolean(agent === 'codex' ? doc.mcp_servers?.agentterminal : doc.mcpServers?.agentterminal);
-    const hook = Object.values(hookDoc.hooks || {}).some((groups: any) => Array.isArray(groups) && groups.some(g => g.hooks?.some((h: any) => typeof h.command === 'string' && h.command.includes(fileURLToPath(new URL('../../hooks/src/cli.js', import.meta.url))))));
-    const hasSkill = read(join(home(agent), 'skills', 'agentterminal', 'SKILL.md')) === skill;
-    return [agent, { installed: Boolean(saved.agents[agent]) && mcp, home: home(agent), mcp, hook, skill: hasSkill }];
-  })) as Record<Agent, { installed: boolean; home: string; mcp: boolean; hook: boolean; skill: boolean }>;
+  const hooksCli = fileURLToPath(new URL('../../hooks/src/cli.js', import.meta.url));
+  const agents = Object.fromEntries(AGENTS.map(agent => {
+    const spec = SPECS[agent];
+    const doc = spec.mcp.toml ? toml(read(mcpPath(agent)) || '') : json(read(mcpPath(agent)));
+    const mcp = Boolean(at(doc, spec.mcp.key));
+    const hookDoc = spec.hooks ? json(read(spec.hooks.file())) : {};
+    const hook = Object.values(hookDoc.hooks || {}).some((groups: any) => Array.isArray(groups) && groups.some(g => g.hooks?.some((h: any) => typeof h.command === 'string' && h.command.includes(hooksCli))));
+    const skillPath = skillFile(agent);
+    const hasSkill = skillPath ? read(skillPath) === skill : false;
+    const guidePath = spec.guide.file();
+    const guideText = read(guidePath);
+    const guide = spec.guide.whole ? guideText === spec.guide.whole : Boolean(guideText?.includes(start));
+    return [agent, { installed: Boolean(saved.agents[agent]) && mcp, home: home(agent), label: spec.label, vendor: spec.vendor, mcp, hook, skill: hasSkill, guide,
+      supports: { hooks: Boolean(spec.hooks), skill: Boolean(spec.skill) }, detected: existsSync(home(agent)) }];
+  })) as unknown as Record<Agent, AgentState>;
   return { agents, mode: saved.mode || 'prefer' as Mode };
 }

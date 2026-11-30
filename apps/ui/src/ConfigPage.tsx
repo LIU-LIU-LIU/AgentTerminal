@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { Check, ChevronRight, Circle, Download, LoaderCircle, X } from 'lucide-react';
-import { Api, enabled, type Agent, type Config, type Mode, type Shell } from './api';
+import { AGENTS, Api, enabled, type Agent, type Config, type Mode, type Shell } from './api';
 import type { Action } from './App';
 import { agentName, shellName } from './labels';
 import { DEFAULT_PREFS, THEMES, lookVars, resolveLook, savePrefs, useAppearance, useIdeLook, useLook, usePrefs, type Prefs, type TerminalLook } from './themes';
@@ -70,27 +70,32 @@ export function ConfigPage({ api, config, busy, action, report }: { api: Api; co
   const [preview, setPreview] = useState<{ agent: Agent; data: unknown }>();
   const [loading, setLoading] = useState('');
   useEffect(() => setMode(config.mode || 'prefer'), [config.mode]);
+  useEffect(() => { if (!preview) return; const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setPreview(undefined); }; window.addEventListener('keydown', close); return () => window.removeEventListener('keydown', close); }, [preview]);
   async function showPreview(agent: Agent) { setLoading(agent); try { setPreview({ agent, data: await api.request(`/api/config/preview?agent=${agent}&mode=${mode}`) }); } catch (e) { report(e); } finally { setLoading(''); } }
+  const integrate = (agent: Agent, act: 'install' | 'uninstall') => void action(agent, '/api/config/integration', { agent, action: act, mode });
+  const pending = (c: Config['agents'][Agent]) => c.installed && mode !== config.mode;
   return <>
     <section>
-      <div className="section-title"><h2>Agent 接入</h2><span>MCP · Hooks · Skill</span></div>
-      <div className="agent-grid">{(['codex', 'claude'] as Agent[]).map(agent => { const c = config.agents[agent]; return <div className="panel agent-card" key={agent}>
-        <div className="agent-head"><div><h3>{agentName(agent)}</h3><span>{agent === 'codex' ? 'OpenAI' : 'Anthropic'}</span></div><span className={`pill ${c.installed ? 'good' : ''}`}>{c.installed ? '已接入' : '未接入'}</span></div>
+      <div className="section-title"><h2>Agent 接入</h2><span>① 选接入方式 ② 在下方为每个 Agent 一键接入</span></div>
+      <div className="panel mode-grid" role="radiogroup" aria-label="接入方式">{(Object.keys(modes) as Mode[]).map(key => <button className={`mode-option ${mode === key ? 'chosen' : ''}`} key={key} role="radio" aria-checked={mode === key} onClick={() => setMode(key)}><span className="radio">{mode === key && <span/>}</span><strong>{modes[key][0]}{key === 'prefer' && <span className="recommended">推荐</span>}</strong><p>{modes[key][1]}</p></button>)}</div>
+      <div className="agent-grid">{AGENTS.map(agent => { const c = config.agents[agent]; const hookless = c.supports?.hooks === false; const name = c.label || agentName(agent);
+        const bits: [string, string, unknown, string?][] = [['MCP 服务', 'mcp', c.mcp], ['Hooks', 'hook', c.hook, hookless ? '该 Agent 不支持' : mode === 'prefer' ? '当前方式无需' : undefined]];
+        return <div className="panel agent-card" key={agent}>
+        <div className="agent-head"><div><h3>{name}</h3><span>{c.vendor}</span></div><span className={`pill ${c.installed ? 'good' : ''}`}>{c.installed ? (pending(c) ? '待应用新方式' : '已接入') : c.detected === false ? '未检测到' : '未接入'}</span></div>
         <div className="home-path" title={c.home}>{c.home || '尚未检测到配置目录'}</div>
-        <div className="integration-bits">{(['mcp', 'hook', 'skill'] as const).map(key => <span key={key} className={enabled(c[key]) ? 'on' : ''}>{enabled(c[key]) ? <Check size={12} strokeWidth={3}/> : <Circle size={9}/>}{key === 'hook' ? 'Hooks' : key === 'mcp' ? 'MCP 服务' : 'Skill'}</span>)}</div>
-        <div className="agent-actions"><button className={`button ${!c.installed ? 'primary' : ''}`} disabled={!!busy} onClick={() => void action(agent, '/api/config/integration', { agent, action: c.installed ? 'uninstall' : 'install', mode })}>{busy === agent ? <LoaderCircle className="spin" size={14}/> : <Download size={14}/>}{c.installed ? '卸载接入' : '一键接入'}</button>{c.installed && <button className="button" disabled={!!busy} onClick={() => void action(agent, '/api/config/integration', { agent, action: 'install', mode })}>应用模式</button>}<button className="text-button" disabled={loading === agent} onClick={() => void showPreview(agent)}>{loading === agent ? '读取中' : '查看配置'}<ChevronRight size={13}/></button></div>
+        <div className="integration-bits">{bits.map(([label, key, value, note]) => <span key={key} className={enabled(value) ? 'on' : ''} title={note}>{enabled(value) ? <Check size={12} strokeWidth={3}/> : <Circle size={9}/>}{label}{!enabled(value) && note && <small>{note}</small>}</span>)}
+          {c.supports?.skill !== false
+            ? <button className={`bit-toggle ${enabled(c.skill) ? 'on' : ''}`} role="switch" aria-checked={enabled(c.skill)} aria-label={`${name} Skill`} title="安装使用说明 Skill，帮助 Agent 发现统一终端" disabled={!!busy || !c.installed} onClick={() => void action(`skill-${agent}`, '/api/config/skill', { agent, enabled: !enabled(c.skill) })}>{enabled(c.skill) ? <Check size={12} strokeWidth={3}/> : <Circle size={9}/>}Skill</button>
+            : <span title="该 Agent 通过指令文件获得说明">{enabled(c.guide) ? <Check size={12} strokeWidth={3}/> : <Circle size={9}/>}指令文件</span>}</div>
+        <div className="agent-actions">
+          {!c.installed ? <button className="button primary" disabled={!!busy} onClick={() => integrate(agent, 'install')}>{busy === agent ? <LoaderCircle className="spin" size={14}/> : <Download size={14}/>}一键接入</button>
+            : <>{pending(c) && <button className="button primary" disabled={!!busy} onClick={() => integrate(agent, 'install')}>{busy === agent ? <LoaderCircle className="spin" size={14}/> : null}应用「{modes[mode][0]}」</button>}<button className="button" disabled={!!busy} onClick={() => integrate(agent, 'uninstall')}>{busy === agent && !pending(c) ? <LoaderCircle className="spin" size={14}/> : null}卸载</button></>}
+          <button className="text-button" disabled={loading === agent} onClick={() => void showPreview(agent)}>{loading === agent ? '读取中' : '查看改动'}<ChevronRight size={13}/></button>
+        </div>
       </div>; })}</div>
-    </section>
-    <section>
-      <div className="section-title"><h2>接入模式</h2><span>选择后，点击一键接入或应用模式生效</span></div>
-      <div className="panel mode-grid">{(Object.keys(modes) as Mode[]).map(key => <button className={`mode-option ${mode === key ? 'chosen' : ''}`} key={key} onClick={() => setMode(key)} aria-pressed={mode === key}><span className="radio">{mode === key && <span/>}</span><strong>{modes[key][0]}{key === 'prefer' && <span className="recommended">推荐</span>}</strong><p>{modes[key][1]}</p></button>)}</div>
     </section>
     <TerminalAppearance/>
     <ShellSettings config={config} busy={busy} action={action}/>
-    <section>
-      <div className="section-title"><h2>Agent Skill</h2><span>为 Agent 安装终端使用说明，帮助它发现并正确使用统一执行工具</span></div>
-      <div className="panel rows">{(['codex', 'claude'] as Agent[]).map(agent => <div className="switch-row" key={agent}><div><strong>{agentName(agent)}</strong><small>{enabled(config.agents[agent].skill) ? 'Skill 已启用' : 'Skill 未启用'}</small></div><button className={`toggle ${enabled(config.agents[agent].skill) ? 'checked' : ''}`} role="switch" aria-label={`${agentName(agent)} Skill`} aria-checked={enabled(config.agents[agent].skill)} disabled={!!busy} onClick={() => void action(`skill-${agent}`, '/api/config/skill', { agent, enabled: !enabled(config.agents[agent].skill) })}><span/></button></div>)}</div>
-    </section>
     <section>
       <div className="section-title"><h2>界面</h2><span>保存在本机</span></div>
       <div className="panel rows">

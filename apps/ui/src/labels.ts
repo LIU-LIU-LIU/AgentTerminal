@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { active, type Shell, type Task } from './api';
 
-export const agentName = (agent?: string) => ({ codex: 'Codex', claude: 'Claude Code', manual: '手动执行' } as Record<string, string>)[agent || 'manual'] ?? agent!;
+export const agentName = (agent?: string) => ({ codex: 'Codex', claude: 'Claude Code', gemini: 'Gemini CLI', antigravity: 'Antigravity', vscode: 'VS Code', manual: '手动执行' } as Record<string, string>)[agent || 'manual'] ?? agent!;
 export const shellName = (shell?: string) => ({ gitbash: 'Git Bash', pwsh: 'PowerShell', cmd: 'CMD' } as Record<Shell, string>)[shell as Shell] ?? shell ?? 'Terminal';
 export const statusNames: Record<string, string> = { running: '运行中', ok: '已完成', failed: '失败', abnormal: '异常退出', cancelled: '已取消' };
 export const statusName = (status?: string) => statusNames[status ?? ''] || status || '未知状态';
