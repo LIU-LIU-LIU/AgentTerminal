@@ -8,7 +8,7 @@
 [![AgentTerminal 概念短片](docs/media/agentterminal-concept.gif)](docs/media/agentterminal-concept.mp4)
 
 
-目前仅适配 [Codex](https://github.com/openai/codex) 和 [Claude Code](https://github.com/anthropics/claude-code)。[Gemini CLI](https://github.com/google-gemini/gemini-cli)、[Grok](https://grok.com)、[OpenCode](https://github.com/anomalyco/opencode)、[OpenClaw](https://github.com/openclaw/openclaw)、[Hermes Agent](https://github.com/NousResearch/hermes-agent)、[Pi](https://github.com/earendil-works/pi)、[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 和腾讯 [WorkBuddy](https://www.workbuddy.cn/) 均尚未适配，不能视为已支持。
+目前适配 [Codex](https://github.com/openai/codex)、[Claude Code](https://github.com/anthropics/claude-code)、Google Antigravity IDE（反重力客户端）和 VS Code（Copilot Chat Agent）；[Gemini CLI](https://github.com/google-gemini/gemini-cli) 已按其配置格式适配，但未用真实 CLI 验证。[Grok](https://grok.com)、[OpenCode](https://github.com/anomalyco/opencode)、[OpenClaw](https://github.com/openclaw/openclaw)、[Hermes Agent](https://github.com/NousResearch/hermes-agent)、[Pi](https://github.com/earendil-works/pi)、[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 和腾讯 [WorkBuddy](https://www.workbuddy.cn/) 均尚未适配，不能视为已支持。
 
 与侧重 API Provider 切换和 Agent 配置管理的 [CC Switch](https://github.com/farion1231/cc-switch) 定位不同，AgentTerminal 仅统一管理终端执行、交互、监控与统计，不提供 Provider、模型或 API 密钥的管理与切换，可与这类工具配合使用。使用时在配置中心完成接入即可，无需另装 IDE 插件。
 
@@ -19,6 +19,9 @@
 | Codex CLI | 已适配 | 本机 0.167.0-alpha.4.1：MCP → Git Bash、strict 拦截原生 Bash、安装与卸载恢复已实测 |
 | Claude Code CLI | 已适配 | 本机 1.0.84：用户级 MCP、strict 拦截原生 Bash并转用 MCP 成功 |
 | [Claude Code for VS Code](https://marketplace.visualstudio.com/items?itemName=anthropic.claude-code) | 共用 Claude 用户级 MCP / Hooks / Skill 接入 | 2.1.322：扩展日志确认 MCP 与 Hooks 已加载；扩展自带 claude.exe 实测原生 Bash 被拒绝、ToolSearch 发现工具、MCP 执行成功。尚未完成 VS Code 对话面板端到端验收 |
+| Antigravity IDE（反重力） | 已适配（仅 MCP + 指令） | 写入 `~/.gemini/antigravity/mcp_config.json`（跟随软链）与 `~/.gemini/GEMINI.md` 托管区块；无 Hooks / Skill，`audit`、`strict` 自动退化为 `prefer`。隔离沙箱测试了安装与精确还原，尚未在 IDE 内做真实调用验收，安装后需重启 Antigravity |
+| VS Code（Copilot Chat Agent） | 已适配（仅 MCP + 指令） | 写入用户目录 `mcp.json`（`servers`，stdio）与 `prompts/agentterminal.instructions.md`；无 Hooks / Skill，同样退化为 `prefer`。沙箱测试通过，尚未做 Copilot 对话端到端验收。与上方 Claude Code for VS Code 是两条独立接入 |
+| Gemini CLI | 已按格式适配，未实测 | `~/.gemini/settings.json` 的 MCP 与 `BeforeTool` / `AfterTool` Hooks、`GEMINI.md`、Skill；本机未安装 Gemini CLI，仅沙箱测试 |
 | Codex 桌面端 / IDE 扩展、Claude Code for Cursor | 尚未单独验收 | 不将 CLI 测试视为这些客户端的完整兼容性证明 |
 | 上述其他 Agent | 未适配 | 尚无安装、Hooks 或真实命令联调保证 |
 
@@ -27,7 +30,7 @@ Claude 的接入模式决定行为：`prefer` 只引导使用 MCP；`audit` 记�
 ## 功能
 
 - **终端监控**：实时输出、交互输入、退出码、任务取消和历史记录。
-- **多 Agent 接入**：支持 Codex、Claude Code 的 MCP、Hooks 和 Skill 安装与卸载。
+- **多 Agent 接入**：支持 Codex、Claude Code、Gemini CLI、Antigravity、VS Code 的接入与卸载（MCP、Hooks、Skill 或指令文件按各 Agent 能力提供），配置中心先选一次接入方式，再逐个 Agent 一键接入。
 - **Shell 配置**：默认使用本机 Git Bash，可切换 PowerShell 或 CMD，自定义可执行文件路径。
 - **运行统计**：按 Agent、Shell 和任务状态统计，支持 JSONL 导出及终端文本 Token 估算。
 - **服务管理**：重复启动自动复用，支持重启服务和完全退出。
